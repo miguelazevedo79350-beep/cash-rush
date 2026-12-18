@@ -1,6 +1,88 @@
 (() => {
   const SAVE_KEY = "cash-rush-v2";
+  const FIRSTMRR_ACTIVATION_KEY = "cash-rush-firstmrr-activation";
   const cfg = window.CASH_RUSH_MONETIZATION;
+
+  let firstmrrActivationPending = false;
+  let firstmrrPaywallPending = false;
+  let firstmrrPaywallSent = false;
+
+  function firstmrrActivationDone() {
+    try {
+      return localStorage.getItem(FIRSTMRR_ACTIVATION_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  function markFirstmrrActivationDone() {
+    try {
+      localStorage.setItem(FIRSTMRR_ACTIVATION_KEY, "1");
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function flushFirstmrrEvents() {
+    if (firstmrrActivationPending && !firstmrrActivationDone() && typeof window.firstmrr?.track === "function") {
+      window.firstmrr?.track("activation");
+      firstmrrActivationPending = false;
+      markFirstmrrActivationDone();
+    }
+    if (firstmrrPaywallPending && !firstmrrPaywallSent && typeof window.firstmrr?.track === "function") {
+      window.firstmrr?.track("paywall");
+      firstmrrPaywallSent = true;
+      firstmrrPaywallPending = false;
+    }
+  }
+
+  function trackFirstmrrActivation() {
+    if (firstmrrActivationDone()) return;
+    firstmrrActivationPending = true;
+    flushFirstmrrEvents();
+  }
+
+  function trackFirstmrrPaywall() {
+    if (firstmrrPaywallSent) return;
+    firstmrrPaywallPending = true;
+    flushFirstmrrEvents();
+  }
+
+  function skinsShopIsVisible() {
+    const shop = document.querySelector(".skins-shop");
+    if (!shop) return false;
+    const rect = shop.getBoundingClientRect();
+    const viewH = window.innerHeight || document.documentElement.clientHeight;
+    const viewW = window.innerWidth || document.documentElement.clientWidth;
+    return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < viewH && rect.right > 0 && rect.left < viewW;
+  }
+
+  function watchFirstmrrPaywall() {
+    const shop = document.querySelector(".skins-shop");
+    if (!shop) return;
+    if (skinsShopIsVisible()) {
+      trackFirstmrrPaywall();
+      return;
+    }
+    if ("IntersectionObserver" in window) {
+      const observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting && entry.intersectionRatio > 0)) {
+          trackFirstmrrPaywall();
+          observer.disconnect();
+        }
+      }, { threshold: 0.01 });
+      observer.observe(shop);
+      return;
+    }
+    const onScrollOrResize = () => {
+      if (!skinsShopIsVisible()) return;
+      trackFirstmrrPaywall();
+      window.removeEventListener("scroll", onScrollOrResize);
+      window.removeEventListener("resize", onScrollOrResize);
+    };
+    window.addEventListener("scroll", onScrollOrResize, { passive: true });
+    window.addEventListener("resize", onScrollOrResize);
+  }
 
   const upgradesDef = [
     { id: "stand", name: "Stand de rue", desc: "Première caisse qui tourne seule.", baseCost: 15, baseIncome: 0.5, unlockAt: 0 },
@@ -169,6 +251,7 @@
     if (!ball.alive) return;
     const gain = ballReward(ball.type);
     addMoney(gain);
+    trackFirstmrrActivation();
     spawnFloater(x, y, `+$${Math.floor(gain)}`);
     ball.el.classList.add("is-pop");
     setTimeout(() => removeBall(ball), 120);
@@ -502,6 +585,7 @@
   function onCashClick(event) {
     const gain = clickPower();
     addMoney(gain);
+    trackFirstmrrActivation();
     els.cashBtn.classList.add("is-hit");
     setTimeout(() => els.cashBtn.classList.remove("is-hit"), 120);
     const rect = els.cashBtn.getBoundingClientRect();
@@ -658,4 +742,7 @@
   load();
   render();
   requestAnimationFrame(tick);
+
+  document.querySelector('script[src="https://firstmrr.app/app/t.js"]')?.addEventListener("load", flushFirstmrrEvents);
+  watchFirstmrrPaywall();
 })();
